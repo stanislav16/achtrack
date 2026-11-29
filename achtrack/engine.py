@@ -122,6 +122,8 @@ class Engine:
         self._steam_id: str | None = None
         self._steam_thread: threading.Thread | None = None
         self._psn_thread: threading.Thread | None = None
+        self._sync_thread: threading.Thread | None = None
+        self._backup_thread: threading.Thread | None = None
         self._port_thread: threading.Thread | None = None
         self._port_tried: dict = {}       # port key -> when linking it to a trophy list was last tried
         self._describe_queue: deque = deque()
@@ -197,7 +199,7 @@ class Engine:
                     self._start_describe()
                 if self.cfg.backup_daily and time.time() >= self._next_backup:
                     self._next_backup = time.time() + 86400
-                    self.run_backup()
+                    self._start_backup()
                 if not self._art_checked:
                     self._art_checked = True
                     self.fetch_missing_art()
@@ -214,7 +216,7 @@ class Engine:
                     })
                 if self.cfg.sync_dir.strip() and time.time() >= self._next_sync:
                     self._next_sync = time.time() + max(60.0, self.cfg.sync_interval)
-                    self.run_device_sync()
+                    self._start_device_sync()
             except Exception:
                 log.exception("engine tick failed")
             stop.wait(0.25)
@@ -250,7 +252,7 @@ class Engine:
             elif kind == "psn_sync":
                 self._force_psn = True
             elif kind == "backup":
-                self.run_backup()
+                self._start_backup()
             elif kind == "sync":
                 self._next_sync = 0.0
             elif kind == "export":
@@ -1154,26 +1156,61 @@ class Engine:
 
     # backups and the phone page -------------------------------------------
 
-    def run_backup(self) -> dict:
+    def _start_backup(self) -> None:
+        """A backup ends with the sync command, and rclone can take minutes - or, signed out of
+        iCloud, keep retrying. Meanwhile the loop has games to watch."""
+        if self._backup_thread is not None and self._backup_thread.is_alive():
+            return
+
+        def work():
+            try:
+                self.run_backup(Database(self.db.path))
+            except Exception:
+                log.exception("backup crashed")
+
+        self._backup_thread = threading.Thread(target=work, name="achtrack-backup", daemon=True)
+        self._backup_thread.start()
+
+    def _start_device_sync(self) -> None:
+        """Fetching and uploading the shared folder runs rclone. Done on the loop, a game that
+        stopped (its save backup asks for a sync at once) and started again went unseen until
+        rclone gave up."""
+        if self._sync_thread is not None and self._sync_thread.is_alive():
+            return
+
+        def work():
+            try:
+                self.run_device_sync(Database(self.db.path))
+            except Exception:
+                log.exception("device sync crashed")
+            self._art_checked = False           # banners for games that came with it, on the loop
+
+        self._sync_thread = threading.Thread(target=work, name="achtrack-sync", daemon=True)
+        self._sync_thread.start()
+
+    def run_backup(self, db: Database | None = None) -> dict:
+        db = db or self.db
         try:
-            result = backup.run_backup(self.db, Path(self.cfg.backup_dir or BACKUP_DIR), self.cfg.backup_keep)
+            result = backup.run_backup(db, Path(self.cfg.backup_dir or BACKUP_DIR), self.cfg.backup_keep)
         except (OSError, sqlite3.Error) as e:
             self._error(f"Backup failed: {e}")
             return {"error": str(e)}
         log.info("backup written to %s", result["dir"])
         if self.cfg.export_auto:
-            result["export"] = self.build_export()
-        self.db.set_meta("backup", {**result, "error": ""})
+            result["export"] = self.build_export(db=db)
+        db.set_meta("backup", {**result, "error": ""})
         self._run_sync_command(result["dir"])
         self.listener.on_changed()
         return result
 
-    def run_device_sync(self) -> dict:
+    def run_device_sync(self, db: Database | None = None) -> dict:
         """Exchanges libraries with your other machines through the shared folder."""
+        on_loop = db is None
+        db = db or self.db
         folder = self.cfg.sync_dir.strip()
         if folder and self.cfg.sync_pull_command.strip():
             self._run_command(self.cfg.sync_pull_command, folder, "Fetching the shared folder")
-        status = sync.run_sync(self.db, self.cfg.sync_dir)
+        status = sync.run_sync(db, self.cfg.sync_dir)
         if folder and not status["error"] and self.cfg.sync_push_command.strip():
             self._run_command(self.cfg.sync_push_command, folder, "Uploading to the shared folder")
         if status["error"]:
@@ -1181,7 +1218,8 @@ class Engine:
         elif status["unlocks"] or status["games"] or status["removed"] or status["updated"]:
             log.info("device sync: %s", status)
             self.listener.on_changed()
-        self.fetch_missing_art()
+        if on_loop:
+            self.fetch_missing_art()
         return status
 
     def import_heroic(self, db: Database | None = None, note=None) -> dict:

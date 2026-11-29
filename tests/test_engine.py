@@ -3,6 +3,7 @@ try:
 except ImportError:
     import _isolated  # noqa: F401
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -66,6 +67,59 @@ class Sessions(unittest.TestCase):
         self.engine.running[42].last = time.time() - 2
         self.engine.track_processes()
         self.assertGreater(self.engine.running[42].seconds, 1)
+
+
+class SlowSync(unittest.TestCase):
+    """rclone to iCloud can hang for minutes. Run on the loop, it hid a game started meanwhile."""
+
+    def test_a_game_is_seen_while_the_shared_folder_is_still_syncing(self):
+        path = Path(tempfile.mkdtemp()) / "a.db"
+        db = Database(path)
+        db.ensure_game(42)
+        db.update_game(42, name="Game", genre="x", header_url="x", schema_fetched_at=int(time.time()))
+        started = threading.Event()
+        listener = E.Listener()
+        listener.on_game_started = lambda *args: started.set()
+        cfg = Config()
+        cfg.save_detection = cfg.export_auto = cfg.saves_auto_backup = cfg.backup_daily = False
+        cfg.process_interval = 1.0
+        cfg.sync_dir = tempfile.mkdtemp()
+        cfg.sync_pull_command = "sleep 4"
+        found = {}
+
+        class Monitor:
+            prefixes, seen = {}, {}
+
+            def scan(_self, exe_map):
+                return dict(found)
+
+            def files_open_in(_self, programs):
+                return {}
+
+            def pids_of(_self, program):
+                return []
+
+        engines = []
+        stop = threading.Event()
+
+        def run():             # the engine's database belongs to the thread it runs on, as in the app
+            engine = E.Engine(cfg, Database(path), listener)
+            engine.monitor = Monitor()
+            engines.append(engine)
+            engine.run(stop)
+
+        loop = threading.Thread(target=run, daemon=True)
+        loop.start()
+        try:
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and not (engines and engines[0]._sync_thread):
+                time.sleep(0.05)
+            self.assertTrue(engines and engines[0]._sync_thread, "the sync never started")
+            found[42] = None
+            self.assertTrue(started.wait(2.5), "the game went unseen while rclone ran")
+        finally:
+            stop.set()
+            loop.join(6)
 
 
 class EmulatorFiles(unittest.TestCase):

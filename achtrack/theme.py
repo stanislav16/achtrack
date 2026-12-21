@@ -66,24 +66,29 @@ PORCELAIN = {
 
 
 def check_image(p: dict) -> str:
-    """A tick for checked boxes, drawn in the palette's colours; "" when it can't be made."""
+    """The tick for checked boxes."""
+    return line_image(p, "check", "on_accent", [(4.2, 8.4), (7.0, 11.0), (11.8, 5.2)])
+
+
+def line_image(p: dict, name: str, ink: str, points: list) -> str:
+    """A small line drawing in the palette's colours, for the stylesheet; "" when it can't be made."""
     try:
         from PySide6.QtCore import QPointF, Qt
         from PySide6.QtGui import QColor, QImage, QPainter, QPen
         folder = Path(tempfile.gettempdir()) / "achtrack-ui"
         folder.mkdir(parents=True, exist_ok=True)
-        base = folder / f"check-{p['scheme']}.png"
-        for path, scale in ((base, 1), (folder / f"check-{p['scheme']}@2x.png", 2)):
+        base = folder / f"{name}-{p['scheme']}.png"
+        for path, scale in ((base, 1), (folder / f"{name}-{p['scheme']}@2x.png", 2)):
             img = QImage(16 * scale, 16 * scale, QImage.Format.Format_ARGB32_Premultiplied)
             img.fill(Qt.GlobalColor.transparent)
             painter = QPainter(img)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.scale(scale, scale)
-            pen = QPen(QColor(p["on_accent"]), 1.9)
+            pen = QPen(QColor(p[ink]), 1.9 if name == "check" else 1.5)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
             painter.setPen(pen)
-            painter.drawPolyline([QPointF(4.2, 8.4), QPointF(7.0, 11.0), QPointF(11.8, 5.2)])
+            painter.drawPolyline([QPointF(*point) for point in points])
             painter.end()
             img.save(str(path))
         return base.as_posix()
@@ -242,6 +247,11 @@ def qt_palette(p: dict, QPalette, QColor):
 def stylesheet(p: dict, font: str = "") -> str:
     tick = check_image(p)
     tick_rule = f"image: url({tick});" if tick else ""
+    arrow = line_image(p, "chevron", "muted", [(4.6, 6.4), (8, 9.8), (11.4, 6.4)])
+    arrow_rule = f"QComboBox::down-arrow {{ image: url({arrow}); width: 16px; height: 16px; }}" if arrow else ""
+    menu_tick = line_image(p, "menu-check", "text", [(4.2, 8.4), (7.0, 11.0), (11.8, 5.2)])
+    menu_tick_rule = (f"QMenu::indicator {{ width: 16px; height: 16px; left: 6px; }}\n"
+                      f"QMenu::indicator:checked {{ image: url({menu_tick}); }}") if menu_tick else ""
     return font_rule(font) + f"""
 QWidget {{ color: {p['text2']}; font-size: 13px; }}
 QMainWindow, QDialog {{ background: {p['bg']}; }}
@@ -252,12 +262,17 @@ QMenu {{ background: {p['card']}; border: 1px solid {p['hair']}; border-radius: 
 QMenu::item {{ padding: 6px 24px 6px 12px; border-radius: 6px; }}
 QMenu::item:selected {{ background: {p['sel']}; color: {p['text']}; }}
 QMenu::item:disabled {{ color: {p['muted']}; }}
+{menu_tick_rule}
 QMenu::separator {{ height: 1px; background: {p['hair']}; margin: 5px 8px; }}
 QSplitter::handle {{ background: {p['hair']}; }}
 QStatusBar {{ color: {p['muted']}; border-top: 1px solid {p['hair']}; }}
-#Sidebar {{ background: {p['side']}; border-right: 1px solid {p['hair']}; }}
+#Sidebar {{ background: {p['side']}; }}
+#SidebarTitle {{ color: {p['muted']}; font-size: 12px; font-weight: 600; }}
 #SidebarList {{ background: transparent; border: none; outline: 0; }}
-#SidebarList::item {{ border-radius: 10px; margin: 1px 8px; }}
+#SidebarList::item {{ border-radius: 9px; margin: 1px 0 1px 8px; }}
+#SidebarList QScrollBar:vertical {{ width: 8px; margin: 3px 2px; }}
+#SidebarList QScrollBar::handle:vertical {{ border-radius: 2px; }}
+#SidebarList QScrollBar::handle:vertical:disabled {{ background: transparent; }}
 #SidebarList::item:selected {{ background: {p['sel']}; }}
 #SidebarList::item:hover:!selected {{ background: {p['card_hover']}; }}
 QLineEdit, QPlainTextEdit, QDoubleSpinBox, QComboBox, QDateTimeEdit {{
@@ -265,9 +280,11 @@ QLineEdit, QPlainTextEdit, QDoubleSpinBox, QComboBox, QDateTimeEdit {{
     color: {p['text']}; selection-background-color: {p['muted']}; selection-color: {p['bg']}; }}
 QLineEdit:focus, QPlainTextEdit:focus, QDoubleSpinBox:focus, QComboBox:focus, QDateTimeEdit:focus {{
     border-color: {p['muted']}; }}
-QLineEdit#Search {{ background: {p['fill']}; border-color: transparent; border-radius: 9px; padding: 6px 12px; }}
+QLineEdit#Search {{ background: {p['fill']}; border-color: transparent; border-radius: 9px;
+    padding: 6px 8px 6px 28px; }}
 QLineEdit#Search:focus {{ border-color: {p['muted']}; }}
-QComboBox::drop-down {{ border: none; width: 22px; }}
+QComboBox::drop-down {{ border: none; width: 28px; }}
+{arrow_rule}
 QComboBox QAbstractItemView {{ background: {p['card']}; border: 1px solid {p['hair']}; border-radius: 8px;
     selection-background-color: {p['sel']}; selection-color: {p['text']}; padding: 4px; }}
 QPushButton {{ background: {p['fill']}; border: none; border-radius: 8px; padding: 7px 14px;
@@ -284,16 +301,21 @@ QPushButton#PlayMain, QPushButton#PlayMore {{ background: {p['accent']}; color: 
     font-size: 14px; font-weight: 600; padding: 8px 18px; margin-top: 6px; }}
 QPushButton#PlayMain {{ border-top-right-radius: 0; border-bottom-right-radius: 0; border-radius: 10px;
     border-top-right-radius: 0; border-bottom-right-radius: 0; }}
-QPushButton#PlayMore {{ padding: 8px 11px; border-radius: 10px; border-top-left-radius: 0;
+QPushButton#PlayMore {{ padding: 8px 0; min-width: 34px; max-width: 34px; border-radius: 10px; border-top-left-radius: 0;
     border-bottom-left-radius: 0; border-left: 1px solid {p['accent_soft']}; }}
 QPushButton#PlayMain:hover, QPushButton#PlayMore:hover {{ background: {p['accent_soft']}; }}
 QPushButton#PlayMain:pressed, QPushButton#PlayMore:pressed {{ background: {p['muted']}; }}
 QPushButton#PlayMain:disabled, QPushButton#PlayMore:disabled {{ background: {p['fill']}; color: {p['muted']}; }}
 QPushButton#Flat {{ background: transparent; color: {p['muted']}; padding: 5px 8px; }}
+QPushButton#Flat[chevron="true"] {{ padding-right: 26px; text-align: left; }}
 QPushButton#Flat:hover {{ background: {p['fill']}; color: {p['text']}; }}
 QPushButton#Flat:pressed {{ background: {p['sel']}; }}
+QPushButton#Icon {{ background: transparent; border-radius: 7px; padding: 0;
+    min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }}
+QPushButton#Icon:hover {{ background: {p['fill']}; }}
+QPushButton#Icon:pressed {{ background: {p['sel']}; }}
 QPushButton#More {{ padding: 7px 11px; font-weight: 700; letter-spacing: 1px; }}
-QPushButton#NavItem {{ background: transparent; color: {p['text']}; text-align: left; padding: 8px 12px;
+QPushButton#NavItem {{ background: transparent; color: {p['text']}; text-align: left; padding: 8px 12px 8px 36px;
     border-radius: 9px; font-size: 13.5px; }}
 QPushButton#NavItem:hover {{ background: {p['card_hover']}; }}
 QPushButton#NavItem:pressed {{ background: {p['sel']}; }}

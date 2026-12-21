@@ -128,6 +128,25 @@ class Navigation(unittest.TestCase):
         self.assertEqual(self.win.detail.appid, 30)
         self.assertEqual(self.win.search.text(), "")
 
+    def test_a_search_with_no_results_says_so_and_keeps_the_game_on_show(self):
+        self.win.open_game(20)
+        self.win.search.setText("nothing like this")
+        self.assertTrue(self.win.no_match.isVisible())
+        self.assertIs(self.win.stack.currentWidget(), self.win.detail)
+        self.assertEqual(self.win.detail.appid, 20)
+        self.win.search.clear()
+        self.assertFalse(self.win.no_match.isVisible())
+        self.assertEqual(self.win.current_appid(), 20)
+
+    def test_the_list_is_titled_by_what_it_shows(self):
+        self.assertEqual(self.win.library_title.text(), "Library")
+        self.win.options.show_platform("switch")
+        self.assertEqual(self.win.cfg.platform_filter, "switch")
+        self.assertEqual(self.win.library_title.text(), "Switch")
+        self.win.open_game(20)                 # hidden by the filter, so the filter gives way
+        self.assertEqual(self.win.library_title.text(), "Library")
+        self.assertTrue(self.win.options.choices["Show", "all"].isChecked())
+
 
 if __name__ == "__main__":
     unittest.main()
